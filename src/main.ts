@@ -27,7 +27,15 @@ import {
   u1,
 } from "./u1";
 import { CANAL, PREFIJO } from "./entorno";
-import { esCorta, lienzoImpresion, renderizarEtiqueta, renderizarEtiquetaHorizontal } from "./etiqueta";
+import {
+  esCorta,
+  girar90,
+  lienzoImpresion,
+  renderizarEtiqueta,
+  renderizarEtiquetaChicaHorizontal,
+  renderizarEtiquetaHorizontal,
+  renderizarEtiquetaVertical,
+} from "./etiqueta";
 import {
   impresora,
   PAUSAS_ENVIO,
@@ -44,7 +52,7 @@ import {
   urlLogoMarca,
   urlLogoTienda,
 } from "./marcas";
-import { GENEROS, type DatosEtiqueta, type Genero, type Perfume } from "./tipos";
+import { GENEROS, type DatosEtiqueta, type Genero, type Orientacion, type Perfume } from "./tipos";
 
 // ---------- utilidades ----------
 
@@ -131,14 +139,50 @@ function elegirModo(m: Modo): void {
   }
 }
 
-/** Etiqueta de la impresora grande: diseño horizontal + su ubicación en los 384 puntos del cabezal. */
+/** Orientación natural de cada impresora: vertical en la chica (12 × 40), horizontal en la grande (40 × 20). */
+const orientacionNatural = (grande: boolean): Orientacion => (grande ? "horizontal" : "vertical");
+
+function orientacionDe(datos: DatosEtiqueta): Orientacion {
+  return datos.orientacion ?? orientacionNatural(esGrande(datos));
+}
+
+/**
+ * Etiqueta de la impresora grande + su ubicación en los 384 puntos del cabezal.
+ * `etiqueta` es el diseño derecho (vista previa); en vertical se gira 90° para imprimir.
+ */
 async function etiquetaGrande(datos: DatosEtiqueta): Promise<{ etiqueta: HTMLCanvasElement; lienzo: HTMLCanvasElement }> {
   const o = estado.ajustes.u1;
   const area = areaImprimibleU1(o.anchoMm, o.desplazamiento);
   // El margen de arriba se resta del alto: la imagen total sigue midiendo lo mismo que la etiqueta.
   const margen = Math.round(Math.max(0, o.margenArribaMm) * 8);
-  const etiqueta = await renderizarEtiquetaHorizontal(datos, estado.ajustes, area.ancho, Math.round(o.altoMm * 8) - margen);
+  const alto = Math.round(o.altoMm * 8) - margen;
+  if (orientacionDe(datos) === "vertical") {
+    const etiqueta = await renderizarEtiquetaVertical(datos, estado.ajustes, alto, area.ancho);
+    return { etiqueta, lienzo: lienzoEtiquetaU1(girar90(etiqueta), area.x, margen) };
+  }
+  const etiqueta = await renderizarEtiquetaHorizontal(datos, estado.ajustes, area.ancho, alto);
   return { etiqueta, lienzo: lienzoEtiquetaU1(etiqueta, area.x, margen) };
+}
+
+/**
+ * Etiqueta de la impresora chica. `vista` es el diseño derecho (vista previa / PNG) y `etiqueta`
+ * la imagen vertical de 12 × 40 que se manda a imprimir (en horizontal, el diseño va girado).
+ */
+async function etiquetaChica(
+  datos: DatosEtiqueta,
+  pareja?: DatosEtiqueta | null,
+): Promise<{ vista: HTMLCanvasElement; etiqueta: HTMLCanvasElement }> {
+  if (orientacionDe(datos) === "horizontal") {
+    const { diseno, etiqueta } = await renderizarEtiquetaChicaHorizontal(datos, estado.ajustes);
+    return { vista: diseno, etiqueta };
+  }
+  const etiqueta = await renderizarEtiqueta(datos, estado.ajustes, pareja);
+  return { vista: etiqueta, etiqueta };
+}
+
+/** Diseño derecho de la etiqueta, como se ve una vez pegada. */
+async function vistaEtiqueta(datos: DatosEtiqueta, pareja?: DatosEtiqueta | null): Promise<HTMLCanvasElement> {
+  return esGrande(datos) ? (await etiquetaGrande(datos)).etiqueta : (await etiquetaChica(datos, pareja)).vista;
 }
 
 /** Dibuja la etiqueta en un canvas visible (vista previa). Evita carreras entre renders. */
@@ -151,11 +195,16 @@ async function pintarVistaPrevia(
   const v = (versionesPrevia.get(destino) ?? 0) + 1;
   versionesPrevia.set(destino, v);
   const grande = esGrande(datos);
-  const etiqueta = grande ? (await etiquetaGrande(datos)).etiqueta : await renderizarEtiqueta(datos, estado.ajustes, pareja);
+  const etiqueta = await vistaEtiqueta(datos, pareja);
   if (versionesPrevia.get(destino) === v) {
-    destino.parentElement?.classList.toggle("horizontal", grande);
+    const papel = destino.parentElement;
+    if (papel?.classList.contains("papel")) {
+      papel.classList.toggle("horizontal", etiqueta.width > etiqueta.height);
+      papel.style.aspectRatio = `${etiqueta.width} / ${etiqueta.height}`;
+    }
     const pie = destino.closest("figure")?.querySelector("figcaption");
-    if (pie) pie.textContent = grande ? "40 × 20 mm · impresora grande" : "12 × 40 mm · impresora chica";
+    if (pie)
+      pie.textContent = `${grande ? "40 × 20 mm" : "12 × 40 mm"} · ${orientacionDe(datos)} · impresora ${grande ? "grande" : "chica"}`;
     destino.width = etiqueta.width;
     destino.height = etiqueta.height;
     destino.getContext("2d")!.drawImage(etiqueta, 0, 0);
@@ -164,9 +213,7 @@ async function pintarVistaPrevia(
 }
 
 async function descargarPng(datos: DatosEtiqueta, pareja?: DatosEtiqueta | null): Promise<void> {
-  const etiqueta = esGrande(datos)
-    ? (await etiquetaGrande(datos)).etiqueta
-    : await renderizarEtiqueta(datos, estado.ajustes, pareja);
+  const etiqueta = await vistaEtiqueta(datos, pareja);
   const a = document.createElement("a");
   a.href = etiqueta.toDataURL("image/png");
   a.download = `etiqueta-${slugMarca(datos.nombre) || "decant"}-${slugMarca(datos.volumen)}.png`;
@@ -246,7 +293,7 @@ async function imprimir(
     // Conectar primero: Chrome solo abre el selector Bluetooth justo después de un toque.
     if (impresora.estado === "desconectada") await impresora.conectar();
     sincronizarResolucion();
-    const etiqueta = await renderizarEtiqueta(datos, estado.ajustes, pareja);
+    const { etiqueta } = await etiquetaChica(datos, pareja);
     progreso?.("Enviando a la impresora…");
     tiempos = await impresora.imprimir(
       lienzoImpresion(etiqueta, estado.ajustes),
@@ -408,6 +455,8 @@ function vistaCatalogo(): void {
 
 /** Último volumen elegido: se propone de nuevo al abrir otro perfume. */
 let ultimoVolumen = "";
+/** Última orientación elegida en cada impresora. */
+const ultimaOrientacion: Partial<Record<Modo, Orientacion>> = {};
 /** Si la última vez se usó "2 en 1" con las etiquetas cortas. */
 let ultimoDosEnUno = false;
 
@@ -436,6 +485,7 @@ function abrirImpresion(p: Perfume): void {
   const vols = volumenesDe(modo);
   let volumen = vols.includes(ultimoVolumen) ? ultimoVolumen : (vols[0] ?? "5");
   const nombreImpresora = modo === "grande" ? "impresora grande" : "impresora chica";
+  let orientacion: Orientacion = ultimaOrientacion[modo] ?? orientacionNatural(modo === "grande");
 
   dlg.innerHTML = `
     <form method="dialog" class="dialogo-contenido">
@@ -449,6 +499,11 @@ function abrirImpresion(p: Perfume): void {
           <label class="etiqueta-campo">Volumen <small>(${nombreImpresora})</small></label>
           <div class="segmentado volumenes" id="i-vol">
             ${vols.map((v) => `<button type="button" data-v="${v}">${v} ml</button>`).join("")}
+          </div>
+          <label class="etiqueta-campo">Orientación</label>
+          <div class="segmentado" id="i-ori">
+            <button type="button" data-o="vertical">▯ Vertical</button>
+            <button type="button" data-o="horizontal">▭ Horizontal</button>
           </div>
           <div class="par" id="i-par" hidden>
             <div class="par-opciones" role="radiogroup" aria-label="¿Cuántas etiquetas de 3 ml en una?">
@@ -486,20 +541,25 @@ function abrirImpresion(p: Perfume): void {
       </div>
     </form>`;
 
-  const datos = (): DatosEtiqueta => ({ nombre: p.nombre, marca: p.marca, volumen, grande: modo === "grande" });
+  const datos = (): DatosEtiqueta => ({ nombre: p.nombre, marca: p.marca, volumen, grande: modo === "grande", orientacion });
   const canvas = $<HTMLCanvasElement>("#i-previa", dlg);
   const cant = $<HTMLInputElement>("#i-cant", dlg);
   let dosEnUno = ultimoDosEnUno;
   const segunda = $<HTMLSelectElement>("#i-segunda", dlg);
   /** Segunda etiqueta del "2 en 1" (null si no aplica). */
   const pareja = (): DatosEtiqueta | null => {
-    if (modo === "grande" || !esCorta(volumen, estado.ajustes) || !dosEnUno) return null;
+    if (!admiteDosEnUno() || !dosEnUno) return null;
     const otro = estado.perfumes.find((x) => x.id === segunda.value) ?? p;
     return { nombre: otro.nombre, marca: otro.marca, volumen };
   };
+  /** El "2 en 1" solo existe en la chica, en vertical y con volúmenes cortos. */
+  function admiteDosEnUno(): boolean {
+    return modo === "chica" && orientacion === "vertical" && esCorta(volumen, estado.ajustes);
+  }
   const actualizar = () => {
     $$("#i-vol button", dlg).forEach((b) => b.classList.toggle("activa", b.dataset.v === volumen));
-    $("#i-par", dlg).hidden = modo === "grande" || !esCorta(volumen, estado.ajustes);
+    $$("#i-ori button", dlg).forEach((b) => b.classList.toggle("activa", b.dataset.o === orientacion));
+    $("#i-par", dlg).hidden = !admiteDosEnUno();
     $("#i-segunda-campo", dlg).hidden = !dosEnUno;
     $$(".par-opcion", dlg).forEach((b) => {
       const activa = (b.dataset.par === "2") === dosEnUno;
@@ -513,6 +573,12 @@ function abrirImpresion(p: Perfume): void {
   $$("#i-vol button", dlg).forEach((b) =>
     b.addEventListener("click", () => {
       volumen = ultimoVolumen = b.dataset.v!;
+      actualizar();
+    }),
+  );
+  $$("#i-ori button", dlg).forEach((b) =>
+    b.addEventListener("click", () => {
+      orientacion = ultimaOrientacion[modo] = b.dataset.o as Orientacion;
       actualizar();
     }),
   );
@@ -704,6 +770,11 @@ function vistaRapida(): void {
             <button type="button" data-t="grande">Grande (40 × 20)</button>
           </div>
         </div>
+        <label class="etiqueta-campo">Orientación</label>
+        <div class="segmentado" id="r-ori">
+          <button type="button" data-o="vertical">▯ Vertical</button>
+          <button type="button" data-o="horizontal">▭ Horizontal</button>
+        </div>
         <label>Cantidad<input name="cantidad" type="number" min="1" max="99" value="${rapida.cantidad}" inputmode="numeric" /></label>
         <button type="submit" class="btn primario grande" id="r-imprimir">Imprimir</button>
         <p class="progreso" id="r-progreso"></p>
@@ -727,6 +798,7 @@ function vistaRapida(): void {
   const actualizar = () => {
     $$("#r-vol button").forEach((b) => b.classList.toggle("activa", b.dataset.v === rapida.volumen));
     $("#r-tamano-campo").hidden = !enAmbas(rapida.volumen);
+    $$("#r-ori button").forEach((b) => b.classList.toggle("activa", b.dataset.o === orientacionDe(rapida)));
     $$("#r-tamano button").forEach((b) => b.classList.toggle("activa", (b.dataset.t === "grande") === !!rapida.grande));
     $("#r-otra").hidden = selMarca.value !== "__otra";
     $("#r-imprimir").textContent = `Imprimir en la impresora ${esGrande(rapida) ? "grande" : "chica"}`;
@@ -753,6 +825,12 @@ function vistaRapida(): void {
   $$("#r-tamano button").forEach((b) =>
     b.addEventListener("click", () => {
       rapida.grande = b.dataset.t === "grande";
+      actualizar();
+    }),
+  );
+  $$("#r-ori button").forEach((b) =>
+    b.addEventListener("click", () => {
+      rapida.orientacion = b.dataset.o as Orientacion;
       actualizar();
     }),
   );

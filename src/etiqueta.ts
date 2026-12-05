@@ -315,6 +315,8 @@ export async function renderizarEtiquetaHorizontal(
   ajustes: Ajustes,
   ancho: number,
   alto: number,
+  /** Puntos reales por punto de diseño (1 = 8 px/mm; la D11-H de 300 DPI usa ~1.48). */
+  escala = 1,
 ): Promise<HTMLCanvasElement> {
   await prepararFuente();
   const [logoTienda, logoMarca] = await Promise.all([
@@ -322,11 +324,12 @@ export async function renderizarEtiquetaHorizontal(
     cargarImagen(urlLogoMarca(datos.marca)),
   ]);
   const c = document.createElement("canvas");
-  c.width = ancho;
-  c.height = alto;
+  c.width = Math.round(ancho * escala);
+  c.height = Math.round(alto * escala);
   const ctx = c.getContext("2d", { willReadFrequently: true })!;
   ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, ancho, alto);
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.scale(escala, escala);
 
   const nombre = ajustes.mayusculas ? datos.nombre.toUpperCase() : datos.nombre;
   const m = 12; // margen interior (el marco ocupa ~7 px)
@@ -370,6 +373,96 @@ export async function renderizarEtiquetaHorizontal(
   if (ajustes.marco) marco(ctx, ancho, alto);
   binarizar(c);
   return c;
+}
+
+/**
+ * Etiqueta vertical (retrato) de `ancho` × `alto` puntos (8 px/mm) para la impresora grande:
+ * logo de la tienda arriba, nombre en medio, marca y volumen abajo. Ya en blanco y negro puro.
+ */
+export async function renderizarEtiquetaVertical(
+  datos: DatosEtiqueta,
+  ajustes: Ajustes,
+  ancho: number,
+  alto: number,
+): Promise<HTMLCanvasElement> {
+  await prepararFuente();
+  const logos = await cargarLogos(datos.marca);
+  const c = document.createElement("canvas");
+  c.width = ancho;
+  c.height = alto;
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, ancho, alto);
+
+  const nombre = ajustes.mayusculas ? datos.nombre.toUpperCase() : datos.nombre;
+  const m = 11;
+  const w = ancho - 2 * m;
+  const cx = ancho / 2;
+  const volumen = formatoVolumen(datos.volumen);
+  const altoTienda = Math.round(alto * 0.2);
+  const altoPildora = volumen ? Math.min(28, Math.round(alto * 0.09)) : 0;
+  const altoMarca = Math.round(alto * 0.15);
+
+  let y = m;
+  if (logos.tienda) {
+    dibujarImagen(ctx, logos.tienda, { x: m, y, w, h: altoTienda });
+    y += altoTienda + 6;
+    separador(ctx, y, Math.round(w * 0.7), cx);
+    y += 6;
+  }
+  const yPildora = alto - m - altoPildora;
+  const yMarca = yPildora - (altoPildora ? 6 : 0) - altoMarca;
+  const ySepAbajo = yMarca - 6;
+  dibujarTexto(ctx, nombre, { x: m, y, w, h: ySepAbajo - 5 - y }, { max: 34, min: 12, maxLineas: 6 });
+  separador(ctx, ySepAbajo, Math.round(w * 0.7), cx);
+  dibujarMarca(ctx, logos.marca, datos.marca, { x: m, y: yMarca, w, h: altoMarca });
+  if (volumen) {
+    const anchoPildora = Math.min(84, w - 6);
+    pildoraVolumen(ctx, volumen, { x: cx - anchoPildora / 2, y: yPildora, w: anchoPildora, h: altoPildora }, 20);
+  }
+  if (ajustes.marco) marco(ctx, ancho, alto);
+  binarizar(c);
+  return c;
+}
+
+/** Gira una imagen 90° a la derecha: el borde de arriba queda a la derecha. */
+export function girar90(img: HTMLCanvasElement): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = img.height;
+  c.height = img.width;
+  const ctx = c.getContext("2d")!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(img.height, 0);
+  ctx.rotate(Math.PI / 2);
+  ctx.drawImage(img, 0, 0);
+  return c;
+}
+
+/**
+ * Etiqueta chica (12 × 40) con el diseño horizontal: se dibuja acostado a lo largo de la etiqueta
+ * y se gira 90° para imprimir. `diseno` es la vista derecha (para mostrar); `etiqueta`, la que se imprime
+ * (mismo tamaño y margen de arriba que la vertical). Las cortas (3 ml) van sin volumen, como en vertical.
+ */
+export async function renderizarEtiquetaChicaHorizontal(
+  datos: DatosEtiqueta,
+  ajustes: Ajustes,
+): Promise<{ diseno: HTMLCanvasElement; etiqueta: HTMLCanvasElement }> {
+  const r = ajustes.resolucion;
+  const { ancho, largo } = dimensiones(r, largoImpresionMm(datos.volumen, ajustes));
+  const margen = Math.round((margenSuperiorMm(ajustes) * r.dpi) / 25.4);
+  const escala = ancho / BASE_ANCHO;
+  const largoDiseno = Math.round((largo - margen) / escala);
+  const sinVolumen = esCorta(datos.volumen, ajustes) ? { ...datos, volumen: "" } : datos;
+  const diseno = await renderizarEtiquetaHorizontal(sinVolumen, ajustes, largoDiseno, BASE_ANCHO, escala);
+  const etiqueta = document.createElement("canvas");
+  etiqueta.width = ancho;
+  etiqueta.height = largo;
+  const ctx = etiqueta.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, ancho, largo);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(girar90(diseno), 0, margen);
+  return { diseno, etiqueta };
 }
 
 /**
