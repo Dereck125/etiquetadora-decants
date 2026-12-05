@@ -102,14 +102,18 @@ function leerArchivo(acepta: string): Promise<File | null> {
 /** Chica = Niimbot D11 (etiqueta vertical 12 × 40). Grande = Yihetangde U1 (horizontal 40 × 20). */
 type Modo = "chica" | "grande";
 
-function esGrande(volumen: string): boolean {
-  return estado.ajustes.volumenesGrandes.map(String).includes(volumen.trim());
+/** Si la etiqueta va a la impresora grande: la elegida en `grande` o, si no se indica, según el volumen. */
+function esGrande(datos: DatosEtiqueta): boolean {
+  return datos.grande ?? estado.ajustes.volumenesGrandes.map(String).includes(datos.volumen.trim());
 }
 
+/** Volúmenes de cada tipo de etiqueta. Los de `volumenesEnGrande` (5 y 10 ml) salen en las dos. */
 function volumenesDe(modo: Modo): string[] {
   const grandes = estado.ajustes.volumenesGrandes.map(String);
   const todos = [...new Set([...estado.ajustes.volumenes.map(String), ...grandes])];
-  return modo === "grande" ? grandes : todos.filter((v) => !grandes.includes(v));
+  if (modo === "chica") return todos.filter((v) => !grandes.includes(v));
+  const enGrande = (estado.ajustes.volumenesEnGrande ?? []).map(String).filter((v) => todos.includes(v));
+  return [...new Set([...enGrande, ...grandes])].sort((a, b) => Number(a) - Number(b));
 }
 
 let modo: Modo = "chica";
@@ -146,7 +150,7 @@ async function pintarVistaPrevia(
 ): Promise<HTMLCanvasElement> {
   const v = (versionesPrevia.get(destino) ?? 0) + 1;
   versionesPrevia.set(destino, v);
-  const grande = esGrande(datos.volumen);
+  const grande = esGrande(datos);
   const etiqueta = grande ? (await etiquetaGrande(datos)).etiqueta : await renderizarEtiqueta(datos, estado.ajustes, pareja);
   if (versionesPrevia.get(destino) === v) {
     destino.parentElement?.classList.toggle("horizontal", grande);
@@ -160,7 +164,7 @@ async function pintarVistaPrevia(
 }
 
 async function descargarPng(datos: DatosEtiqueta, pareja?: DatosEtiqueta | null): Promise<void> {
-  const etiqueta = esGrande(datos.volumen)
+  const etiqueta = esGrande(datos)
     ? (await etiquetaGrande(datos)).etiqueta
     : await renderizarEtiqueta(datos, estado.ajustes, pareja);
   const a = document.createElement("a");
@@ -236,7 +240,7 @@ async function imprimir(
   progreso?: (t: string) => void,
   pareja?: DatosEtiqueta | null,
 ): Promise<boolean> {
-  if (esGrande(datos.volumen)) return imprimirGrande(datos, cantidad, progreso);
+  if (esGrande(datos)) return imprimirGrande(datos, cantidad, progreso);
   let tiempos: TiemposImpresion;
   try {
     // Conectar primero: Chrome solo abre el selector Bluetooth justo después de un toque.
@@ -482,20 +486,20 @@ function abrirImpresion(p: Perfume): void {
       </div>
     </form>`;
 
-  const datos = (): DatosEtiqueta => ({ nombre: p.nombre, marca: p.marca, volumen });
+  const datos = (): DatosEtiqueta => ({ nombre: p.nombre, marca: p.marca, volumen, grande: modo === "grande" });
   const canvas = $<HTMLCanvasElement>("#i-previa", dlg);
   const cant = $<HTMLInputElement>("#i-cant", dlg);
   let dosEnUno = ultimoDosEnUno;
   const segunda = $<HTMLSelectElement>("#i-segunda", dlg);
   /** Segunda etiqueta del "2 en 1" (null si no aplica). */
   const pareja = (): DatosEtiqueta | null => {
-    if (!esCorta(volumen, estado.ajustes) || !dosEnUno) return null;
+    if (modo === "grande" || !esCorta(volumen, estado.ajustes) || !dosEnUno) return null;
     const otro = estado.perfumes.find((x) => x.id === segunda.value) ?? p;
     return { nombre: otro.nombre, marca: otro.marca, volumen };
   };
   const actualizar = () => {
     $$("#i-vol button", dlg).forEach((b) => b.classList.toggle("activa", b.dataset.v === volumen));
-    $("#i-par", dlg).hidden = !esCorta(volumen, estado.ajustes);
+    $("#i-par", dlg).hidden = modo === "grande" || !esCorta(volumen, estado.ajustes);
     $("#i-segunda-campo", dlg).hidden = !dosEnUno;
     $$(".par-opcion", dlg).forEach((b) => {
       const activa = (b.dataset.par === "2") === dosEnUno;
@@ -659,12 +663,20 @@ function abrirEditor(p: Perfume | null, borrador: Partial<Perfume> = {}): void {
 // ---------- etiqueta rápida ----------
 
 const rapida: DatosEtiqueta & { cantidad: number } = { nombre: "", marca: "", volumen: "5", cantidad: 1 };
+/** Volúmenes que se pueden imprimir en los dos tamaños: ahí se elige chica o grande. */
+const enAmbas = (v: string) => volumenesDe("chica").includes(v) && volumenesDe("grande").includes(v);
+/** Ajusta `rapida.grande` al volumen: solo se puede elegir si el volumen sale en los dos tamaños. */
+function ajustarTamanoRapida(): void {
+  if (enAmbas(rapida.volumen)) rapida.grande = rapida.grande ?? false;
+  else rapida.grande = volumenesDe("grande").includes(rapida.volumen);
+}
 
 function vistaRapida(): void {
   const marcas = marcasDelCatalogo();
   // Todos los volúmenes (chicos y grandes): con uno grande se usa la impresora grande.
   const vols = [...new Set([...volumenesDe("chica"), ...volumenesDe("grande")])].sort((a, b) => Number(a) - Number(b));
   if (!vols.includes(rapida.volumen)) rapida.volumen = vols[0] ?? "5";
+  ajustarTamanoRapida();
   const marcaConocida = !rapida.marca || marcas.includes(rapida.marca);
   $("#vista").innerHTML = `
     <section class="tarjeta rapida">
@@ -684,6 +696,13 @@ function vistaRapida(): void {
         <label class="etiqueta-campo">Volumen</label>
         <div class="segmentado volumenes" id="r-vol">
           ${vols.map((v) => `<button type="button" data-v="${v}">${v} ml</button>`).join("")}
+        </div>
+        <div id="r-tamano-campo">
+          <label class="etiqueta-campo">Tamaño de etiqueta</label>
+          <div class="segmentado" id="r-tamano">
+            <button type="button" data-t="chica">Chica (12 × 40)</button>
+            <button type="button" data-t="grande">Grande (40 × 20)</button>
+          </div>
         </div>
         <label>Cantidad<input name="cantidad" type="number" min="1" max="99" value="${rapida.cantidad}" inputmode="numeric" /></label>
         <button type="submit" class="btn primario grande" id="r-imprimir">Imprimir</button>
@@ -707,8 +726,10 @@ function vistaRapida(): void {
   };
   const actualizar = () => {
     $$("#r-vol button").forEach((b) => b.classList.toggle("activa", b.dataset.v === rapida.volumen));
+    $("#r-tamano-campo").hidden = !enAmbas(rapida.volumen);
+    $$("#r-tamano button").forEach((b) => b.classList.toggle("activa", (b.dataset.t === "grande") === !!rapida.grande));
     $("#r-otra").hidden = selMarca.value !== "__otra";
-    $("#r-imprimir").textContent = `Imprimir en la impresora ${esGrande(rapida.volumen) ? "grande" : "chica"}`;
+    $("#r-imprimir").textContent = `Imprimir en la impresora ${esGrande(rapida) ? "grande" : "chica"}`;
     void pintarVistaPrevia(canvas, { ...rapida, nombre: rapida.nombre || "Nombre del perfume" });
   };
   actualizar();
@@ -724,7 +745,14 @@ function vistaRapida(): void {
   $$("#r-vol button").forEach((b) =>
     b.addEventListener("click", () => {
       rapida.volumen = b.dataset.v!;
+      ajustarTamanoRapida();
       leer();
+      actualizar();
+    }),
+  );
+  $$("#r-tamano button").forEach((b) =>
+    b.addEventListener("click", () => {
+      rapida.grande = b.dataset.t === "grande";
       actualizar();
     }),
   );
@@ -1153,6 +1181,9 @@ function vistaAjustes(): void {
     <section class="tarjeta formulario">
       <h2>Volúmenes</h2>
       <label>Volúmenes en ml <small>(separados por coma)</small><input id="a-vols" value="${esc(a.volumenes.join(", "))}" /></label>
+      <label>También en etiqueta grande (40 × 20) <small>(ml, separados por coma)</small>
+        <input id="a-en-grande" value="${esc((a.volumenesEnGrande ?? []).join(", "))}" placeholder="Ninguno" /></label>
+      <p class="ayuda">Estos volúmenes salen en <b>Etiquetas chicas</b> y también en <b>Etiquetas grandes</b> (p. ej. 5 y 10 ml en la etiqueta de 30).</p>
     </section>
 
     <section class="tarjeta">
@@ -1246,6 +1277,11 @@ function vistaAjustes(): void {
     a.volumenes = vols.length ? [...new Set(vols)].sort((x, y) => x - y) : AJUSTES_DEFECTO.volumenes;
     guardarAjustes();
     aviso("Volúmenes guardados");
+  });
+  $<HTMLInputElement>("#a-en-grande").addEventListener("change", (e) => {
+    a.volumenesEnGrande = [...new Set(leerNumeros((e.target as HTMLInputElement).value))].sort((x, y) => x - y);
+    guardarAjustes();
+    aviso("Volúmenes de etiqueta grande guardados");
   });
 
   const subirLogo = async (alGuardar: (dataUrl: string) => void) => {

@@ -22,6 +22,7 @@ export const AJUSTES_DEFECTO: Ajustes = {
   volumenes: [3, 5, 10, 30],
   volumenesCortos: [3],
   volumenesGrandes: [30],
+  volumenesEnGrande: [5, 10],
   largoMm: 38,
   margenSuperiorMm: 2,
   pausaEnvioMs: 10,

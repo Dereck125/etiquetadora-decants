@@ -48,6 +48,8 @@ export interface Ajustes {
   volumenesCortos: number[];
   /** Volúmenes que van a la impresora grande (U1, etiqueta horizontal 40 × 20). */
   volumenesGrandes: number[];
+  /** Volúmenes chicos que también se pueden imprimir en la etiqueta grande (p. ej. 5 y 10 ml en la de 30). */
+  volumenesEnGrande: number[];
   /** Largo impreso en mm (la etiqueta mide 40). Por debajo de 40 para no invadir la etiqueta siguiente. */
   largoMm: number;
   /** Espacio en blanco arriba del diseño, en mm, para centrarlo en la etiqueta. */
@@ -70,4 +72,6 @@ export interface DatosEtiqueta {
   nombre: string;
   marca: string;
   volumen: string;
+  /** Imprimir en la etiqueta grande (U1). Si no se indica, se decide por el volumen. */
+  grande?: boolean;
 }
