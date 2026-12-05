@@ -9,7 +9,9 @@ Funciona en **Chrome para Android** y **Chrome/Edge en PC**. Safari/iPhone no so
 
 - **Dos impresoras**: en el catálogo se elige **Etiquetas chicas** (3, 5 y 10 ml → Niimbot D11, etiqueta vertical
   12 × 40) o **Etiquetas grandes** (30 ml → Yihetangde U1, etiqueta horizontal 40 × 20 con logo de la tienda,
-  nombre, marca y volumen). La barra muestra el estado de ambas (Chica / Grande). La U1 se calibra en
+  nombre, marca y volumen). En **Etiquetas grandes** también se pueden imprimir **5 y 10 ml** en la etiqueta
+  de 30 (se cambia en Ajustes → Volúmenes → "También en etiqueta grande"); en **Etiqueta rápida**, con 5 o 10 ml
+  se elige el tamaño de etiqueta (Chica / Grande). La barra muestra el estado de ambas (Chica / Grande). La U1 se calibra en
   Ajustes → Impresora grande (centrado, margen arriba, avance para arrancar).
 
 - **Catálogo**: búsqueda, filtro por marca y por género (Dama / Caballero / Unisex).
