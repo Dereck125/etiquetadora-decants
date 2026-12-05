@@ -74,4 +74,8 @@ export interface DatosEtiqueta {
   volumen: string;
   /** Imprimir en la etiqueta grande (U1). Si no se indica, se decide por el volumen. */
   grande?: boolean;
+  /** Dirección del diseño. Si no se indica: vertical en la chica y horizontal en la grande. */
+  orientacion?: Orientacion;
 }
+
+export type Orientacion = "vertical" | "horizontal";
